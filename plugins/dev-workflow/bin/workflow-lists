@@ -10,8 +10,7 @@ Run from the target project (any directory inside its git repo):
   workflow-lists stamp                             value for _Found:_ / _Written:_ stamps
   workflow-lists delete ID... [--to ID] [--dropped REASON]
                                                    delete entries with their mentions and branches
-  workflow-lists set ID decisions TEXT | model SPEC|none | hold | unhold
-                        | failed BRANCH|none MODEL REASON | updated
+  workflow-lists set ID decisions TEXT | model SPEC|none | hold | unhold | updated
                                                    change one line of an entry
   workflow-lists add FILE --title T [--section N] [--sev S] [--model M] [--before ID] < body
                                                    add an entry with the next id and a stamp
@@ -90,9 +89,7 @@ STAMP_RE = {
     "ideas": re.compile(rf"^_Written: {DATE} \({COMMIT}\)_$"),
 }
 UPDATED_RE = re.compile(rf"^_Updated: {DATE} \({COMMIT}\)_$")
-FAILED_RE = re.compile(
-    rf"^_Failed: {DATE} \((?:`?(?P<branch>workflow/failed/[^`,\s]+)`?|no changes), (?P<model>[^)]+)\): (?P<reason>.+)_$"
-)
+FAILED_RE = re.compile(r"^_Failed:")  # obsolete line, replaced by the WIP branch alone
 MODEL_RE = re.compile(r"^\*\*Model:\*\* `?[\w.:-]+`?(?:, reasoning (?P<effort>\w+))?\s*$")
 NEXT_ID_RE = re.compile(r"^_Next id: (?P<id>\S+?)_\s*$")
 HEADING_RE = re.compile(r"^###\s+(?P<rest>.*)$")
@@ -412,8 +409,8 @@ def check_entry(lf, it, probs):
     for n, t in body:
         if t.startswith("_Updated:") and not UPDATED_RE.match(t):
             probs.add("error", name, n, f"{it.ref}: `_Updated:_` should read `_Updated: YYYY-MM-DD HH:MM TZ (`commit`)_`")
-        if t.startswith("_Failed:") and not FAILED_RE.match(t):
-            probs.add("error", name, n, f"{it.ref}: `_Failed:_` should read `_Failed: <date time TZ> (`workflow/failed/...` or no changes, <model>): <reason>_`")
+        if FAILED_RE.match(t):
+            probs.add("warn", name, n, f"{it.ref}: obsolete `_Failed:_` line; failed attempts are recorded only on their WIP branch now, delete the line")
         if t.startswith("**Model:**"):
             m = MODEL_RE.match(t)
             if not m:
@@ -528,27 +525,59 @@ def check_references(lists, probs):
                         probs.add("warn", name, it.line, f"{it.ref} is not in section 4 (suggested order)")
 
 
-def check_branches(root, lists, probs):
+def wip_branches(root):
+    """Names of the workflow/failed/* branches, or None outside a git repo."""
     out = git(root, "branch", "--list", "workflow/failed/*", "--format=%(refname:short)")
     if out is None:
+        return None
+    return set(out.split()) if out else set()
+
+
+def wip_branch(ref):
+    """The WIP branch of a work item's failed attempt (list-format.md -> "Ids outside the
+    files"); one per item, a later attempt replaces it. None for ideas."""
+    if re.match(r"^U\d+\.\d+$", ref):
+        return f"workflow/failed/user-analysis-{ref[1:]}"
+    if re.match(r"^F\d+$", ref):
+        return f"workflow/failed/plan-{ref}"
+    if re.match(r"^\d+\.\d+$", ref):
+        return f"workflow/failed/analysis-{ref}"
+    return None
+
+
+def failed_attempt(root, it, branches=None):
+    """(branch, commit, model, reason, decided) of the item's failed attempt, or None.
+    `decided`: a line of the entry names the attempt's commit (the user chose to continue)."""
+    if branches is None:
+        branches = wip_branches(root) or set()
+    branch = wip_branch(it.ref)
+    if not branch or branch not in branches:
+        return None
+    out = git(root, "log", "-1", "--format=%h%x00%B", branch) or "\0"
+    commit, _, msg = out.partition("\0")
+    paras = [p.strip() for p in msg.split("\n\n") if p.strip()]
+    reason = paras[1].splitlines()[0] if len(paras) > 1 and not paras[1].startswith("Model:") else "no reason given"
+    m = re.search(r"^Model: *(\S+)", msg, re.M)
+    text = "\n".join(t for _, t in it.body)
+    decided = bool(commit) and any(
+        commit.startswith(h) or h.startswith(commit) for h in re.findall(r"\b[0-9a-f]{7,40}\b", text)
+    )
+    return branch, commit, m.group(1) if m else "model unknown", reason, decided
+
+
+def check_branches(root, lists, probs):
+    branches = wip_branches(root)
+    if branches is None:
         return
-    branches = set(out.split()) if out else set()
-    mentioned = set()
+    owned = {wip_branch(it.ref) for lf in lists.values() for it in lf.items(ideas=False)}
     for lf in lists.values():
-        for m in BRANCH_RE.finditer(lf.raw):
-            mentioned.add(m.group(0))
         for it in lf.items():
             for n, t in it.body:
-                t = t.strip()
-                fm = FAILED_RE.match(t)
-                if fm and fm.group("branch") and fm.group("branch") not in branches:
-                    probs.add("error", lf.name, n, f"{it.ref}: `_Failed:_` names branch {fm.group('branch')}, which doesn't exist")
-                elif not fm:
-                    for m in BRANCH_RE.finditer(t):
-                        if m.group(0) not in branches:
-                            probs.add("warn", lf.name, n, f"{it.ref}: names branch {m.group(0)}, which doesn't exist")
-    for b in sorted(branches - mentioned):
-        probs.add("warn", None, None, f"branch {b} is named by no entry; if its item is done, delete it (`git branch -D {b}`)")
+                for m in BRANCH_RE.finditer(t):
+                    if m.group(0) not in branches:
+                        probs.add("warn", lf.name, n, f"{it.ref}: names branch {m.group(0)}, which doesn't exist")
+    for b in sorted(branches - owned):
+        probs.add("warn", None, None, f"branch {b} belongs to no open item; if its item is done or dropped, delete it (`git branch -D {b}`)")
 
 
 def section_body(lines, title):
@@ -687,7 +716,7 @@ def cmd_check(args):
     return 1 if errors else 0
 
 
-def describe(it):
+def describe(root, it, branches):
     parts = [f"L{it.line}"]
     size = it.field("size", "effort")
     if size:
@@ -699,10 +728,10 @@ def describe(it):
         parts.append("model " + model.replace("`", "").replace(", reasoning ", " reasoning "))
     if it.field("decisions") is not None:
         parts.append("decisions")
-    for _, t in it.body:
-        m = FAILED_RE.match(t.strip())
-        if m:
-            parts.append(f"FAILED ({m.group('branch') or 'no changes'})")
+    failed = failed_attempt(root, it, branches) if branches else None
+    if failed:
+        branch, _, model, reason, decided = failed
+        parts.append(f"continuing ({branch})" if decided else f"FAILED ({branch}, {model}: {reason})")
     if any(t.strip().startswith("_Updated:") for _, t in it.body):
         parts.append("updated")
     head = " ".join([it.ref, *(f"[{t}]" for t in it.tags), it.title])
@@ -714,6 +743,7 @@ def cmd_summary(args):
     files = pick_files([a for a in args if not a.startswith("--")]) or LISTS
     root = setup_root()
     lists = load(root)
+    branches = wip_branches(root)
     total_open = total_held = total_ideas = 0
     for name in files:
         lf = lists[name]
@@ -737,10 +767,10 @@ def cmd_summary(args):
                 head += f", {len(held)} on hold"
         print(head)
         for it in work:
-            print(describe(it))
+            print(describe(root, it, branches))
         if ideas:
             for it in idea_items:
-                print(describe(it))
+                print(describe(root, it, branches))
     print(f"TOTAL: {total_open} open, {total_held} on hold, {plural(total_ideas, 'idea')}")
     return 0
 
@@ -1144,7 +1174,7 @@ def delete_entry(root, ref, new=None, dropped=None):
             save(ideas, raw)
             touched.add(ideas.name)
             print(f"added to ## Dropped: {line}")
-    for br in sorted(set(BRANCH_RE.findall(text))):
+    for br in sorted(set(BRANCH_RE.findall(text)) | ({wip_branch(ref)} - {None})):
         if git(root, "branch", "-D", br) is not None:
             print(f"deleted branch {br}")
     lists = load(root)
@@ -1180,8 +1210,7 @@ def after_stamps(raw, a, b):
 
 def cmd_set(args):
     if len(args) < 2:
-        print("usage: workflow-lists set ID decisions TEXT | model SPEC|none | hold | unhold | "
-              "failed BRANCH|none MODEL REASON | updated")
+        print("usage: workflow-lists set ID decisions TEXT | model SPEC|none | hold | unhold | updated")
         return 2
     ref, what, rest = args[0], args[1], args[2:]
     root = setup_root()
@@ -1213,11 +1242,11 @@ def cmd_set(args):
             print("set ID decisions TEXT: the text is missing")
             return 2
         text = " ".join(rest)
-        failed = [k for k in find("_Failed:") if FAILED_RE.match(raw[k].strip())]
-        for k in failed:
-            m = FAILED_RE.match(raw[k].strip())
-            where = f"`{m.group('branch')}`" if m.group("branch") else "(no changes)"
-            text += f"; earlier attempt on {where} ({m.group('model')}) failed: {m.group('reason')}"
+        attempt = failed_attempt(root, it)
+        if attempt and not attempt[4]:
+            branch, short, model, reason = attempt[:4]
+            text += f"; failed attempt `{short}` on `{branch}` ({model}): {reason}"
+        failed = find("_Failed:")  # obsolete lines of older versions
         old = find("**Decisions:**")
         if old:
             k = old[0]
@@ -1230,7 +1259,7 @@ def cmd_set(args):
             raw[b:b] = ["", *wrap(f"**Decisions:** {text} ({today})")]
         for k in sorted(failed, reverse=True):
             del raw[k]
-        msg = f"{ref}: decisions recorded" + (" (the _Failed:_ stamp moved into them)" if failed else "")
+        msg = f"{ref}: decisions recorded" + (f" (naming the failed attempt on {attempt[0]})" if attempt and not attempt[4] else "")
     elif what == "model":
         spec = " ".join(rest)
         if not spec:
@@ -1252,15 +1281,6 @@ def cmd_set(args):
             else:
                 raw[b:b] = ["", line]
             msg = f"{ref}: {line}"
-    elif what == "failed":
-        if len(rest) < 3:
-            print("set ID failed BRANCH|none MODEL REASON")
-            return 2
-        branch, model, reason = rest[0], rest[1], " ".join(rest[2:])
-        where = "no changes" if branch in ("none", "-") else f"`{branch}`"
-        line = f"_Failed: {date_time} ({where}, {model}): {reason}_"
-        raw.insert(after_stamps(raw, a, b), line)
-        msg = f"{ref}: {line}"
     elif what == "updated":
         line = f"_Updated: {date_time} (`{commit}`)_"
         old = find("_Updated:")
@@ -1270,7 +1290,7 @@ def cmd_set(args):
             raw.insert(after_stamps(raw, a, b), line)
         msg = f"{ref}: {line}"
     else:
-        print(f"unknown field `{what}`; use decisions, model, hold, unhold, failed or updated")
+        print(f"unknown field `{what}`; use decisions, model, hold, unhold or updated")
         return 2
     save(lf, raw)
     print(msg)
@@ -1514,14 +1534,6 @@ def item_model(it):
     return "default"
 
 
-def item_failed(it):
-    for _, t in it.body:
-        m = FAILED_RE.match(t.strip())
-        if m:
-            return m
-    return None
-
-
 def order_rank(lists, lf):
     """ref -> position in the file's suggested-order section."""
     sec = lf.section(role="order")
@@ -1613,6 +1625,7 @@ def cmd_triage(args):
         return 2
     root = setup_root()
     lists = load(root)
+    branches = wip_branches(root) or set()
     skip = set(re.split(r"[,\s]+", opts.get("--skip", "")) ) - {""}
     only = set(re.split(r"[,\s]+", opts.get("--only", ""))) - {""}
     items, held, skipped = [], [], []
@@ -1632,11 +1645,11 @@ def cmd_triage(args):
     counts = {"READY": 0, "FAILED": 0, "CHECK": 0}
     for lf, it in ordered:
         head = f"{it.ref} | size {item_size(it)} | model {item_model(it)}"
-        f = item_failed(it)
-        if f:
+        f = failed_attempt(root, it, branches)
+        if f and not f[4]:
             counts["FAILED"] += 1
-            where = f.group("branch") or "no changes"
-            print(f"FAILED: {head} | {it.title} — {where}, {f.group('model')}: {f.group('reason')}")
+            branch, _, model, reason, _ = f
+            print(f"FAILED: {head} | {it.title} — {branch}, {model}: {reason}")
             continue
         why = triage_reason(root, lf, it)
         if why:
@@ -1819,7 +1832,7 @@ class Run:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.state_path.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
 
-    def commit(self, files, subject, body=None, no_verify=False):
+    def commit(self, files, subject, body=None, no_verify=False, allow_empty=False):
         scope = self.state.get("scope")
         if scope and subject.startswith("chore: "):
             subject = f"chore({scope}): " + subject[len("chore: "):]
@@ -1830,6 +1843,8 @@ class Run:
                 args += ["-m", part]
         if no_verify:
             args.append("--no-verify")
+        if allow_empty:
+            args.append("--allow-empty")
         ok, out = git_run(self.root, *args)
         if not ok:
             print(f"commit failed: {out}")
@@ -1883,64 +1898,43 @@ def item_model_spec(run, it):
     return list(run.state["settings"]["models"][run.kind])
 
 
-def wip_branch(root, ref):
-    if ref.startswith("U"):
-        base = f"workflow/failed/user-analysis-{ref[1:]}"
-    elif ref.startswith("F"):
-        base = f"workflow/failed/plan-{ref}"
-    else:
-        base = f"workflow/failed/analysis-{ref}"
-    name, n = base, 1
-    while git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") is not None:
-        n += 1
-        name = f"{base}-{n}"
-    return name
-
-
-def save_attempt(run, ref, reason, before=None):
-    """Move a failed attempt (uncommitted changes and any commits since `before`) to a WIP
-    branch and put the run branch back to `before`. Returns the branch or None."""
+def save_attempt(run, ref, reason, model, before=None):
+    """Move a failed attempt (uncommitted changes and any commits since `before`) to the
+    item's WIP branch, replacing an older attempt there, and put the run branch back to
+    `before`. Nothing reaches the run branch (list-format.md -> "Failed attempts"). Returns
+    the branch or None."""
     root = run.root
     head = git(root, "rev-parse", "--short", "HEAD")
     moved = bool(before) and git(root, "rev-parse", before) != git(root, "rev-parse", "HEAD")
     if not dirty(root) and not moved:
         return None
-    branch = wip_branch(root, ref)
+    branch = wip_branch(ref)
     back = run.state["run_branch"]
-    ok, out = git_run(root, "switch", "-q", "-c", branch)
+    ok, out = git_run(root, "switch", "-q", "-C", branch)
     if not ok:
         print(f"could not create {branch}: {out}")
         return None
+    # Always one commit on top, so the branch tip carries the reason and model.
     if dirty(root):
         git_run(root, "add", "-A")
-        run.commit([], f"wip: failed attempt at {ref}", reason, no_verify=True)
+    run.commit([], f"wip: failed attempt at {ref}", f"{reason}\n\nModel: {model}", no_verify=True,
+               allow_empty=True)
     git_run(root, "switch", "-q", back)
     if moved:
         git_run(root, "reset", "-q", "--hard", before)
         print(f"moved the commits {before}..{head} of {ref} to {branch} and reset {back} to {before}")
-    run.state.setdefault("saved", {}).setdefault(ref, []).append(branch)
+    saved = run.state.setdefault("saved", {}).setdefault(ref, [])
+    if branch not in saved:
+        saved.append(branch)
     print(f"saved the attempt on {branch}")
     return branch
 
 
 def record_failure(run, ref, model, reason):
-    """Stamp the entry, commit it, count the failure. Returns the action line."""
-    root = run.root
+    """Log and count the failure; the WIP branch is its only record, the lists stay as they
+    are. Returns the action line."""
     saved = run.state.get("saved", {}).pop(ref, [])
-    for br in saved[:-1]:
-        git_run(root, "branch", "-D", br)
     branch = saved[-1] if saved else None
-    lists = load(root)
-    hit = index(lists).get(ref)
-    if hit:
-        lf, it = hit
-        raw = lf.raw.split("\n")
-        a, b = entry_span(lf, it)
-        date_time, _ = now_stamp(root)
-        where = f"`{branch}`" if branch else "no changes"
-        raw.insert(after_stamps(raw, a, b), f"_Failed: {date_time} ({where}, {model}): {reason}_")
-        save(lf, raw)
-        run.commit([lf.name], f"chore: record failed attempt at {ref}")
     run.log(f"failed {ref} {branch or 'no-changes'} — {reason}")
     run.state["consecutive"] = run.state.get("consecutive", 0) + 1
     limit = run.state["settings"]["stop_after"]
@@ -1970,7 +1964,7 @@ def start_run(root, run, opts):
             moved = cur.get("before") and git(root, "rev-parse", cur["before"]) != git(root, "rev-parse", "HEAD")
             if dirty(root) or (moved and still_open):
                 print(f"item {cur['id']} was interrupted mid-way: recording it as failed")
-                save_attempt(run, cur["id"], "run interrupted", cur.get("before"))
+                save_attempt(run, cur["id"], "run interrupted", cur["model"][0], cur.get("before"))
                 print(record_failure(run, cur["id"], cur["model"][0], "run interrupted"))
             elif still_open:
                 st["queue"].insert(0, cur["id"])
@@ -2258,7 +2252,7 @@ def apply_result(run, answer, review=None, analysis=False):
     else:
         m = re.match(r"FAILED\s+\S+\s*(?:—|-)?\s*(.*)$", result or "")
         reason = (m.group(1) if m and m.group(1) else None) or ("no RESULT line" if not result else result)
-        branch = save_attempt(run, ref, reason, cur.get("before"))
+        branch = save_attempt(run, ref, reason, cur["model"][0], cur.get("before"))
         esc = st["settings"]["escalate"]
         if cur.get("rework"):
             run.log(f"NOTE: {ref} — rework failed: {reason}; the reviewed commits stay as they were")

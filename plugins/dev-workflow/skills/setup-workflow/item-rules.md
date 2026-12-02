@@ -16,7 +16,7 @@ these.
   options or hooks.
 - Never work on an item tagged **[HOLD]**, not even when named.
 - Edit the lists only through `workflow-lists`: `delete <id>` when the item is done (it
-  removes the entry with its mentions and failed branches, and prints the `Refs:` line for
+  removes the entry with its mentions and WIP branch, and prints the `Refs:` line for
   the commit), `set <id> updated` after rewriting a partly done entry to what is still open.
   Leave every other entry exactly as it is; don't add a line to a **Passes** list.
 - Never edit the **Hands-off paths**. Keep the change scoped to the item; another problem

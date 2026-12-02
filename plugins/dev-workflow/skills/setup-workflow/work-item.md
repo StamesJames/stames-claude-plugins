@@ -109,8 +109,8 @@ Keep it short: one pass over the diff, not a second implementation round.
 
 ## F. Update the list (and `CLAUDE.md`)
 
-- Fully done: `workflow-lists delete <id>`. It deletes the entry with its mentions and failed
-  branches, checks the lists and prints the `Refs:` line for G; fix by hand the mentions it
+- Fully done: `workflow-lists delete <id>`. It deletes the entry with its mentions and WIP
+  branch, checks the lists and prints the `Refs:` line for G; fix by hand the mentions it
   prints as `check this mention yourself` and any `error`.
 - Partly done: rewrite the entry to what is still open (Read the file from its line, Edit),
   then `workflow-lists set <id> updated`.

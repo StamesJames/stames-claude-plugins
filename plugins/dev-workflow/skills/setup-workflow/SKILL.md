@@ -147,7 +147,8 @@ and `CLAUDE_PLAN.md` held Claude's own suggestions (concrete features and ideas,
 
 Tell the user what will move (counts per kind) and ask once with `AskUserQuestion`
 (`Migrate` recommended, `Not now`). On `Migrate`, keep every entry's text, stamps,
-`**Decisions:**`, `**Model:**` and `_Failed:_` lines, and keep ids wherever possible:
+`**Decisions:**` and `**Model:**` lines (delete old `_Failed:_` lines: failed attempts now live
+only on their WIP branch), and keep ids wherever possible:
 
 1. Old `CLAUDE_PLAN.md` → `CLAUDE_IDEAS.md` (from the template): its ideas keep their `I` ids;
    its concrete features (never approved) become ideas with new ids taken from the old Ideas
@@ -160,8 +161,11 @@ Tell the user what will move (counts per kind) and ask once with `AskUserQuestio
    template), keeping their `F` ids, `_Next id:_` and suggested-order section.
 4. Fix references: in **Keep open for:** and suggested-order lines, bare `I<n>` now means
    `USER_IDEAS.md`, `claude:I<n>` `CLAUDE_IDEAS.md`, `F<n>` `CLAUDE_PLAN.md`; old
-   `claude:F<n>` ids become their new `claude:I<n>`. `workflow/failed/user-plan-F<n>`
-   branches stay as they are (the `_Failed:_` lines name them).
+   `claude:F<n>` ids become their new `claude:I<n>`. WIP branches go by item now
+   (`list-format.md` → "Ids outside the files"): old `workflow/failed/plan-F<n>` branches
+   belonged to features that are now ideas, so tell the user and suggest deleting them;
+   then rename each `workflow/failed/user-plan-F<n>` to `workflow/failed/plan-F<n>`
+   (`git branch -m`).
 5. `git rm USER_PLAN.md`, update the `## Workflow` section of `CLAUDE.md` and the skill
    names in `USER_WORKFLOW.md`'s intro to the templates' wording (the user's own text stays),
    run `workflow-lists check` and fix every `error`.

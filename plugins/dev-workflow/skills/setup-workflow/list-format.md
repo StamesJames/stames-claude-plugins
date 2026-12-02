@@ -32,7 +32,8 @@ Reading:
   `error` / `warn` line per problem, exit 1 on errors. Fix every `error` in what you changed;
   `warn` lines in the user's entries are the user's to fix (mention them).
 - `summary [--ideas] [<list file>...]`: one line per open item (id, tags, title, line, size,
-  model, decisions, failed branch) and a `TOTAL:` line; ideas only with `--ideas`.
+  model, decisions, failed attempt with its branch, model and reason, or `continuing` once
+  decided) and a `TOTAL:` line; ideas only with `--ideas`.
 - `show <id>...`: just those entries, each under `==> <file>:<line>`.
 - `find [--since <commit>] [--show] [<path>...]`: the analysis entries citing those files
   (or the files changed since the commit), plus the ids of entries citing none.
@@ -53,15 +54,15 @@ files it touched):
   with the body on stdin (a quoted heredoc, `<<'EOF'`; everything after the stamp line): a new
   entry with the next id and a fresh stamp, at the end of its section or before `<id>`.
 - `delete <id>... [--to <new id>] [--dropped <reason>]`: deletes entries as done (below) with
-  their suggested-order and **Keep open for:** mentions and the failed branches they name, and
+  their suggested-order and **Keep open for:** mentions and their WIP branches, and
   prints the `Refs:` line for the commit. `--to` points the mentions to a new id instead
   (an idea planned into a feature); `--dropped` adds the `## Dropped` line of a Claude idea.
   Mentions it can't edit safely (prose) are printed as `check this mention yourself:
   <file>:<line>`: fix those by hand.
-- `set <id> decisions <text>` (appends to the `**Decisions:**` line with the date, and turns a
-  `_Failed:_` stamp into part of it), `set <id> model <spec>|none`, `set <id> hold|unhold`,
-  `set <id> failed <branch>|none <model> <reason>`, `set <id> updated` (the `_Updated:_` stamp
-  of a partly done entry whose text you rewrote).
+- `set <id> decisions <text>` (appends to the `**Decisions:**` line with the date; if the item
+  has a failed attempt, also names its commit, branch, model and reason, which marks the attempt
+  as decided), `set <id> model <spec>|none`, `set <id> hold|unhold`, `set <id> updated` (the
+  `_Updated:_` stamp of a partly done entry whose text you rewrote).
 - `move claude:<id> USER_IDEAS.md [--note <text>]`: moves an idea to the other idea file with a
   new id and stamp, pointing its mentions to the new id.
 - `pass <file> <text>`: a stamped line in the header's **Passes** list.
@@ -77,7 +78,7 @@ the rules below.
 - **Running lists of open items only.** Never start a list from scratch; update it.
 - **Done means deleted.** When an item is fixed or implemented, delete the whole entry, its
   mentions in a suggested-order section, its cross-references in other entries (including
-  `**Keep open for:**` lines) and the `workflow/failed/...` branches it names, in the same
+  `**Keep open for:**` lines) and its WIP branch (below), in the same
   change (`workflow-lists delete`). Don't strike through, don't mark as done. Git is the
   archive: the commit's `Refs:` footer (below) finds it again.
 - **Partly done:** rewrite the entry to what is still open and add
@@ -98,7 +99,7 @@ the rules below.
   when:** is the acceptance criterion. Entries are often short (a symptom, no paths, no fix):
   that is not a reason to skip them. Edit only the entry being resolved and its mentions;
   leave everything else exactly as the user wrote it. The only lines Claude adds to a user
-  entry it isn't resolving are the run lines below (`**Decisions:**`, `_Failed:_`).
+  entry it isn't resolving is the run line below (`**Decisions:**`).
 - **Suggested order** sections (section 4 of the analysis files, `## Suggested order` in the
   plan) have one numbered step per group of items, starting with the bold ids it covers,
   joined by `+`, then the reason: `1. **1.1** + **3.2**: one change in the save code.` Only
@@ -123,12 +124,21 @@ These may appear in any entry, right before the closing text or at its end:
   for this item, overriding the defaults in `USER_WORKFLOW.md` → `## Runs`. Written only when
   it differs from that default (rubric in part 2). Models: `haiku`, `sonnet`, `opus` (or any
   model the Agent tool accepts); levels: `low`, `medium`, `high`, `xhigh`.
-- `_Failed: <date time TZ> (`<wip branch>`, <model>): <one-line reason>_` under the
-  `_Found:_` / `_Written:_` line: a run tried the item and failed; the attempt is saved on the
-  named branch. If the attempt left no changes to save, write `(no changes, <model>)` instead
-  of the branch. Written only by `workflow-lists run`. Such an item needs the user's decision
-  before the next run touches it; the decision step turns the stamp into a `**Decisions:**`
-  line that still names the branch (if any).
+
+## Failed attempts
+
+Failures stay out of the lists and out of the run branch's history. When a run fails an item
+and the attempt left changes, `workflow-lists run` saves them as one commit on the item's WIP branch
+(name below), with the subject `wip: failed attempt at <list> <id>`, the reason as the body and
+a `Model: <model>` trailer. The branch is the whole record: there is at most one per item (a
+later failed attempt replaces it), and an item that has one needs the user's decision before
+the next run touches it, unless a `**Decisions:**` line names the branch's tip commit (the user
+chose to continue from it). An attempt that left no changes is not recorded; the run reports it
+and the next run tries the item again. (Older versions wrote a `_Failed:_` line into the entry;
+delete such lines.)
+
+When an entry is deleted (done or dropped), also delete its WIP branch (`git branch -D`;
+`workflow-lists delete` does this), in the same change.
 
 ## Ids outside the files
 

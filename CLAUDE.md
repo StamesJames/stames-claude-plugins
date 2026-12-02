@@ -94,10 +94,10 @@ How the pieces fit:
 - **Four shared files in `skills/setup-workflow/`** hold the rules; skills read them instead
   of repeating them, so change rules there:
   - `list-format.md`: list format and rules (ids, `_Next id:_`, stamps, `[HOLD]`, "done
-    means deleted", Ideas as backlog, `Keep open for:`, `Decisions:` / `Model:` /
-    `_Failed:_` lines, model rubric, `Refs:` footers, scope reporting). Part 1 (up to
-    `# Part 2`) holds what the skills that write or triage entries need; part 2 holds the
-    files and entry formats. Keep that split.
+    means deleted", Ideas as backlog, `Keep open for:`, `Decisions:` / `Model:` lines,
+    failed attempts on WIP branches only, model rubric, `Refs:` footers, scope reporting).
+    Part 1 (up to `# Part 2`) holds what the skills that write or triage entries need; part 2
+    holds the files and entry formats. Keep that split.
   - `item-rules.md`: the digest of part 1 an agent working on one item needs (binding
     lines, `Verify:`, `Keep open for:`, `[HOLD]`, editing through the script, `Refs:`
     footers). Printed by `workflow-lists brief`; single-item skills read no part of
@@ -110,12 +110,12 @@ How the pieces fit:
   - `loop.md`: the run protocol for the orchestrating session: up-front triage and
     decisions, then `workflow-lists run go` in the background, and what to do with its exit
     code. Everything unattended (one `claude -p` per item, booking, review and rework
-    rounds, WIP branches, escalation, failure stamps, the once-per-run full verification,
-    after-run analysis with parallel part agents, stats, report) is in the script. Changing
-    `work-item.md`'s `RESULT:` / `BLOCKED:` / `DEFAULTS:` / `UNVERIFIED:` / `CHECKS:` /
-    `NOTE:` lines or arguments, or `review-change` (`ACCEPTED` / `REWORK` / `FAILED`) /
-    `analyse-code` result lines, means updating `workflow-lists run` (`apply_result`, the
-    prompts in `run go`) too.
+    rounds, WIP branches as the only record of failures, escalation, the once-per-run full
+    verification, after-run analysis with parallel part agents, stats, report) is in the
+    script. Changing `work-item.md`'s `RESULT:` / `BLOCKED:` / `DEFAULTS:` / `UNVERIFIED:` /
+    `CHECKS:` / `NOTE:` lines or arguments, or `review-change` (`ACCEPTED` / `REWORK` /
+    `FAILED`) / `analyse-code` result lines, means updating `workflow-lists run`
+    (`apply_result`, the prompts in `run go`) too.
 - `skills/setup-workflow/templates/` holds the templates `/setup-workflow` copies into a target
   project (the five lists, `USER_WORKFLOW.md`, and `claude-md-section.md` for the target's
   `CLAUDE.md`). If a rule or section changes, check whether the templates and the "Check" mode
